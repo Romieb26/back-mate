@@ -1,0 +1,53 @@
+# Despliegue completo: base de datos + API + web (Nginx sirve el front y reenvía /api a la API).
+# Espera las carpetas así:
+#   proyecto/
+#     limd-backend/   <- aquí está este archivo y el .env
+#     limd-react/
+# Uso (desde limd-backend):  docker compose -f docker-compose.full.yml up -d --build
+# Abre http://localhost:8080  (cambia el puerto con WEB_PORT en .env)
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina POSTGRES_DB en .env}
+    volumes:
+      - limd_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # dentro de Docker la base se llama "db", no localhost
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET en .env}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-480}
+      PASS_RATIO: ${PASS_RATIO:-0.6}
+      CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:8080}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?defina ADMIN_EMAIL en .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?defina ADMIN_PASSWORD en .env}
+    # sin puertos publicados: solo la alcanza Nginx por la red interna
+
+  web:
+    build:
+      context: ../limd-react
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+volumes:
+  limd_pgdata:
